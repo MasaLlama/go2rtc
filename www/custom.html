@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>go2rtc (advanced)</title>
+</head>
+<body>
+
+<script src="main.js"></script>
+
+<main>
+    <div class="controls">
+        <label title="Switch between the default and custom web interface"><input type="checkbox" id="advanced-view" checked>advanced view</label>
+    </div>
+    <h2>Advanced view</h2>
+    <p>This is the custom go2rtc page. Edit <code>www/custom.html</code> and rebuild to extend it.</p>
+</main>
+
+<script>
+    document.getElementById('advanced-view').addEventListener('change', () => {
+        window.location.href = 'index.html';
+    });
+</script>
+
+</body>
+</html>

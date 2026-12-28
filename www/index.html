@@ -29,6 +29,7 @@
         <label><input type="checkbox" name="mse" checked>mse</label>
         <label><input type="checkbox" name="hls" checked>hls</label>
         <label><input type="checkbox" name="mjpeg" checked>mjpeg</label>
+        <label title="Switch between the default and custom web interface"><input type="checkbox" id="advanced-view">advanced view</label>
     </div>
     <table>
         <thead>
@@ -45,6 +46,10 @@
 </main>
 
 <script>
+    document.getElementById('advanced-view').addEventListener('change', () => {
+        window.location.href = 'custom.html';
+    });
+
     const templates = [
         '<a href="stream.html?src={name}">stream</a>',
         '<a href="links.html?src={name}">links</a>',
