@@ -48,6 +48,8 @@ func Init() {
 	streams.HandleOutputFunc("mjpeg", outputMJPEG)
 
 	log = app.GetLogger("mjpeg")
+
+	initPreviews()
 }
 
 var log zerolog.Logger
@@ -63,51 +65,47 @@ func handlerKeyframe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var b []byte
-
 	if s := query.Get("cache"); s != "" {
 		if timeout, err := time.ParseDuration(s); err == nil {
-			key := cacheKey(query)
-
-			cacheMu.Lock()
-			entry, found := cache[key]
-			cacheMu.Unlock()
-
-			if found && time.Since(entry.timestamp) < timeout {
-				writeJPEGResponse(w, entry.payload)
+			if b, found := cacheGet(query, timeout); found {
+				writeJPEGResponse(w, b)
 				return
 			}
 
-			defer func() {
-				if b == nil {
-					return
-				}
-				entry = cacheEntry{payload: b, timestamp: time.Now()}
-				cacheMu.Lock()
-				if cache == nil {
-					cache = map[string]cacheEntry{key: entry}
-				} else {
-					cache[key] = entry
-				}
-				cacheMu.Unlock()
-			}()
+			b, err := fetchFrame(r.Context(), stream, query, r)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			cacheSet(query, b)
+			writeJPEGResponse(w, b)
+			return
 		}
 	}
 
-	cons := keyframe.New()
-	cons.WithRequest(r)
-
-	if err := stream.AddConsumer(cons); err != nil {
-		log.Error().Err(err).Caller().Send()
+	b, err := fetchFrame(r.Context(), stream, query, r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
-	ctx := r.Context() // handle when the client drops the connection
+	writeJPEGResponse(w, b)
+}
 
+func fetchFrame(ctx context.Context, stream *streams.Stream, query url.Values, r *http.Request) ([]byte, error) {
 	if timeout := core.ParseDuration(query.Get("timeout"), keyframeTimeout); timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
+	}
+
+	cons := keyframe.New()
+	if r != nil {
+		cons.WithRequest(r)
+	}
+
+	if err := stream.AddConsumer(cons); err != nil {
+		return nil, err
 	}
 
 	go func() {
@@ -117,11 +115,10 @@ func handlerKeyframe(w http.ResponseWriter, r *http.Request) {
 
 	once := &core.OnceBuffer{} // init and first frame
 	_, _ = cons.WriteTo(once)
-	b = once.Buffer()
+	b := once.Buffer()
 
 	if len(b) == 0 {
-		http.Error(w, "can't get frame", http.StatusInternalServerError)
-		return
+		return nil, errors.New("can't get frame")
 	}
 
 	switch cons.CodecName() {
@@ -129,19 +126,41 @@ func handlerKeyframe(w http.ResponseWriter, r *http.Request) {
 		ts := time.Now()
 		var err error
 		if b, err = ffmpeg.JPEGWithQuery(b, query); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
+			return nil, err
 		}
 		log.Debug().Msgf("[mjpeg] transcoding time=%s", time.Since(ts))
 	case core.CodecJPEG:
 		b = mjpeg.FixJPEG(b)
 	}
 
-	writeJPEGResponse(w, b)
+	return b, nil
 }
 
 var cache map[string]cacheEntry
 var cacheMu sync.Mutex
+
+func cacheGet(query url.Values, timeout time.Duration) ([]byte, bool) {
+	key := cacheKey(query)
+	cacheMu.Lock()
+	entry, found := cache[key]
+	cacheMu.Unlock()
+	if !found || time.Since(entry.timestamp) >= timeout {
+		return nil, false
+	}
+	return entry.payload, true
+}
+
+func cacheSet(query url.Values, payload []byte) {
+	key := cacheKey(query)
+	entry := cacheEntry{payload: payload, timestamp: time.Now()}
+	cacheMu.Lock()
+	if cache == nil {
+		cache = map[string]cacheEntry{key: entry}
+	} else {
+		cache[key] = entry
+	}
+	cacheMu.Unlock()
+}
 
 func cacheKey(query url.Values) string {
 	params := make(url.Values, 6)

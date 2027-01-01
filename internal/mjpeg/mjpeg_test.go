@@ -3,6 +3,7 @@ package mjpeg
 import (
 	"net/url"
 	"testing"
+	"time"
 )
 
 func TestFrameCacheKey(t *testing.T) {
@@ -54,5 +55,34 @@ func TestFrameCacheKeyIgnoresCacheLifetime(t *testing.T) {
 
 	if short != long {
 		t.Fatalf("cache lifetime must not change the frame cache key: short=%q long=%q", short, long)
+	}
+}
+
+func TestCacheSetAndGetIgnoresCacheParams(t *testing.T) {
+	cache = nil
+	t.Cleanup(func() { cache = nil })
+
+	cacheSet(url.Values{"src": {"camera"}}, []byte("jpeg"))
+
+	got, ok := cacheGet(url.Values{"src": {"camera"}, "cache": {"24h"}, "_": {"123"}}, 24*time.Hour)
+	if !ok || string(got) != "jpeg" {
+		t.Fatalf("cacheGet() = %q, %v, want cached payload", got, ok)
+	}
+}
+
+func TestCacheGetRejectsExpiredEntry(t *testing.T) {
+	cache = nil
+	t.Cleanup(func() { cache = nil })
+
+	cacheSet(url.Values{"src": {"camera"}}, []byte("jpeg"))
+	cacheMu.Lock()
+	cache[cacheKey(url.Values{"src": {"camera"}})] = cacheEntry{
+		payload:   []byte("jpeg"),
+		timestamp: time.Now().Add(-2 * time.Minute),
+	}
+	cacheMu.Unlock()
+
+	if _, ok := cacheGet(url.Values{"src": {"camera"}}, time.Minute); ok {
+		t.Fatal("cacheGet() returned expired entry")
 	}
 }

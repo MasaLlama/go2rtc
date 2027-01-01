@@ -4,6 +4,56 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>go2rtc (advanced)</title>
+    <style>
+        .previews {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+            gap: 12px;
+        }
+
+        .preview {
+            margin: 0;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            overflow: hidden;
+            background: #f5f5f5;
+        }
+
+        .preview a {
+            display: block;
+            color: inherit;
+            text-decoration: none;
+        }
+
+        .preview img {
+            display: block;
+            width: 100%;
+            aspect-ratio: 16 / 9;
+            object-fit: cover;
+            background: #ddd;
+        }
+
+        .preview .placeholder {
+            display: none;
+            align-items: center;
+            justify-content: center;
+            aspect-ratio: 16 / 9;
+            color: #888;
+        }
+
+        .preview.broken img {
+            display: none;
+        }
+
+        .preview.broken .placeholder {
+            display: flex;
+        }
+
+        .preview figcaption {
+            padding: 8px;
+            overflow-wrap: anywhere;
+        }
+    </style>
 </head>
 <body>
 
@@ -15,12 +65,89 @@
     </div>
     <h2>Advanced view</h2>
     <p>This is the custom go2rtc page. Edit <code>www/custom.html</code> and rebuild to extend it.</p>
+    <h2>Camera previews</h2>
+    <div id="previews" class="previews"></div>
 </main>
 
 <script>
     document.getElementById('advanced-view').addEventListener('change', () => {
         window.location.href = 'index.html';
     });
+
+    const grid = document.getElementById('previews');
+    const cards = [];
+
+    function previewURL(name) {
+        const url = new URL('api/frame.jpeg', location.href);
+        url.searchParams.set('src', name);
+        // Always serve the server-side cached snapshot; the server loop refreshes it.
+        url.searchParams.set('cache', '24h');
+        return url;
+    }
+
+    function addPreview(name) {
+        const card = document.createElement('figure');
+        card.className = 'preview';
+
+        const link = document.createElement('a');
+        const streamURL = new URL('stream.html', location.href);
+        streamURL.searchParams.set('src', name);
+        link.href = streamURL;
+
+        const img = document.createElement('img');
+        img.loading = 'lazy';
+        img.alt = name;
+        img.src = previewURL(name);
+        img.addEventListener('load', () => card.classList.remove('broken'));
+        img.addEventListener('error', () => card.classList.add('broken'));
+
+        const placeholder = document.createElement('div');
+        placeholder.className = 'placeholder';
+        placeholder.textContent = 'no preview';
+
+        const caption = document.createElement('figcaption');
+        caption.textContent = name;
+
+        link.append(img, placeholder);
+        card.append(link, caption);
+        grid.appendChild(card);
+
+        cards.push({img, name});
+    }
+
+    function refreshPreviews() {
+        for (const {img, name} of cards) {
+            const url = previewURL(name);
+            url.searchParams.set('_', Date.now());
+            img.src = url;
+        }
+    }
+
+    async function loadPreviews() {
+        try {
+            const streams = await fetch(new URL('api/streams', location.href), {cache: 'no-cache'})
+                .then(r => r.json());
+
+            for (const name of Object.keys(streams).sort()) {
+                addPreview(name);
+            }
+        } catch (error) {
+            console.error('Failed to load streams:', error);
+        }
+
+        let interval = 180;
+        try {
+            const info = await fetch(new URL('api', location.href), {cache: 'no-cache'})
+                .then(r => r.json());
+            if (info.previews_interval > 0) interval = info.previews_interval;
+        } catch (error) {
+            console.error('Failed to load preview interval:', error);
+        }
+
+        setInterval(refreshPreviews, interval * 1000);
+    }
+
+    loadPreviews();
 </script>
 
 </body>
